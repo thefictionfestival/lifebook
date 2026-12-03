@@ -36,6 +36,14 @@ h1{font:400 clamp(34px,9vw,46px)/1.05 "Black Han Sans",sans-serif;margin:0 0 10p
 .busy{position:fixed;inset:0;background:rgba(0,20,45,.82);display:none;place-items:center;font-size:18px;z-index:5}
 .busy.on{display:grid}
 .tag{text-align:center;margin:4px 0 16px;color:var(--ink)}
+.shelf{background:var(--card);border-radius:16px;padding:18px 16px 6px;margin:8px 0 18px}
+.shelf h2{font:400 24px/1.2 "Black Han Sans",sans-serif;margin:0 0 4px}
+.shelf p{margin:0 0 14px;color:var(--soft);font-size:14px}
+.shelf label{display:block;font-size:14px;color:var(--mint);margin:0 0 4px}
+.shelf input,.shelf textarea{width:100%;font:inherit;font-size:16px;color:var(--bg);background:#fff;border:0;border-radius:10px;padding:11px 12px;margin:0 0 12px}
+.shelf textarea{min-height:110px;resize:vertical}
+.shelf .cnt{float:right;color:var(--soft)}
+.shelf .msg{font-size:15px;color:var(--mint);text-align:center;margin:0 0 10px}
 .tag span{color:var(--pink);font-family:Poppins,sans-serif;font-weight:600}
 </style>
 </head>
@@ -68,12 +76,23 @@ h1{font:400 clamp(34px,9vw,46px)/1.05 "Black Han Sans",sans-serif;margin:0 0 10p
     <p class="tag">인스타에 올릴 때 <span>@thefictionfestival</span> 태그해 주세요!</p>
     <button class="btn main" id="save" hidden>이미지 저장하기</button>
     <p class="note" id="saveNote">이미지를 꾹 눌러서 사진첩에 저장하세요.</p>
+    <form class="shelf" id="shelf" hidden>
+      <h2>특설전 서가에 꽂기</h2>
+      <p>꽂은 책은 특설전 서가 페이지에 공개돼요. 표지 그림과 아래 적은 글만 올라가요.</p>
+      <label for="fT">제목 *</label><input id="fT" maxlength="40" required autocomplete="off">
+      <label for="fA">지은이 (이름이나 별명)</label><input id="fA" maxlength="20" autocomplete="off">
+      <label for="fP">줄거리 <span class="cnt" id="fC">0/300</span></label><textarea id="fP" maxlength="300"></textarea>
+      <button class="btn main" id="fGo" type="submit">서가에 꽂기</button>
+      <p class="msg" id="fMsg" hidden></p>
+      <a class="btn sub" id="fGal" href="gallery.html" hidden>서가 구경하러 가기</a>
+    </form>
     <button class="btn sub" id="fix" style="margin-top:14px">모서리 다시 맞추기</button>
     <button class="btn sub" id="again2">처음부터 다시</button>
   </section>
 </div>
 <div class="busy" id="busy">책을 만드는 중이에요…</div>
 
+<script src="config.js"></script>
 <script>
 {
 // 활동지 위 표지 영역(mm): 책등 16 + 앞표지 111, 높이 154
@@ -348,6 +367,8 @@ $('make').onclick = async () => {
     outBlob = await mockup();
     const old = $('out').src; if (old.startsWith('blob:')) URL.revokeObjectURL(old);
     $('out').src = URL.createObjectURL(outBlob);
+    coverURL = coverJpeg();
+    resetShelf();
     show('s3');
   }catch(e){ $('hint').textContent = '책을 만들지 못했어요. 모서리를 다시 맞춰 주세요.'; }
   busy(false);
@@ -370,6 +391,41 @@ $('save').onclick = async () => {
   a.href = URL.createObjectURL(outBlob); a.download = file.name;
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+};
+// ── 서가에 꽂기 (config.js의 TFF_API로 보냄)
+let coverURL = '';
+function coverJpeg(){
+  const w = 600, h = Math.round(w * HEIGHT / FRONT), c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  const t = document.createElement('canvas'); t.width = TW; t.height = TH; t.getContext('2d').putImageData(tex, 0, 0);
+  const g = c.getContext('2d'); g.imageSmoothingQuality = 'high';
+  g.drawImage(t, SW, 0, TW - SW, TH, 0, 0, w, h);
+  return c.toDataURL('image/jpeg', 0.85);
+}
+const API = window.TFF_API || '';
+function resetShelf(){
+  $('shelf').hidden = !API;
+  $('fGo').disabled = false; $('fGo').textContent = '서가에 꽂기'; $('fMsg').hidden = true; $('fGal').hidden = true;
+  for (const id of ['fT','fA','fP']) $(id).disabled = false;
+}
+$('fP').oninput = () => { $('fC').textContent = $('fP').value.length + '/300'; };
+$('shelf').onsubmit = async e => {
+  e.preventDefault();
+  const title = $('fT').value.trim();
+  if (!title){ $('fT').focus(); return; }
+  $('fGo').disabled = true; $('fGo').textContent = '꽂는 중이에요…'; $('fMsg').hidden = true;
+  try{
+    const r = await fetch(API, { method: 'POST', body: JSON.stringify({ title, author: $('fA').value.trim(), plot: $('fP').value.trim(), image: coverURL }) });
+    const j = await r.json();
+    if (!j.ok) throw new Error(j.error || 'fail');
+    $('fGo').textContent = '서가에 꽂았어요!';
+    for (const id of ['fT','fA','fP']) $(id).disabled = true;
+    $('fMsg').textContent = '다른 사람들의 인생책도 구경해 보세요!'; $('fMsg').hidden = false;
+    $('fGal').hidden = false;
+  }catch(err){
+    $('fGo').disabled = false; $('fGo').textContent = '다시 꽂아 보기';
+    $('fMsg').textContent = '인터넷이 약해서 못 꽂았어요. 잠시 뒤 다시 눌러 주세요.'; $('fMsg').hidden = false;
+  }
 };
 // 테스트용
 window.__tff = { load, get pts(){ return pts; }, make: () => $('make').onclick() };
