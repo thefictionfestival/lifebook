@@ -58,14 +58,14 @@ h1{font:400 clamp(34px,9vw,46px)/1.05 "Black Han Sans",sans-serif;margin:0 0 10p
     <label class="btn sub">앨범에서 고르기<input id="pick" type="file" accept="image/*"></label>
     <ol class="how">
       <li><b>1</b>활동지를 펴서 밝은 곳에 놓아 주세요.</li>
-      <li><b>2</b>분홍 모서리 네 개가 다 보이게 위에서 찍어 주세요.</li>
+      <li><b>2</b>표지 네모의 굵은 ㄱ자 모서리 네 개가 다 보이게 위에서 찍어 주세요.</li>
       <li><b>3</b>완성된 책을 저장해서 인스타에 자랑해 주세요!</li>
     </ol>
     <p class="note">사진은 이 휴대폰 안에서만 처리돼요. 어디에도 올라가지 않아요.</p>
   </section>
 
   <section class="step" id="s2">
-    <p class="hint" id="hint">동그라미 네 개를 분홍 모서리에 맞춰 주세요.</p>
+    <p class="hint" id="hint">동그라미 네 개를 표지 네모의 굵은 ㄱ자 모서리에 맞춰 주세요.</p>
     <div class="stage"><canvas id="adj"></canvas></div>
     <button class="btn main" id="make">책 만들기</button>
     <button class="btn sub" id="again1">다시 찍기</button>
@@ -118,7 +118,7 @@ async function load(file){
     URL.revokeObjectURL(url);
     photo = { c, w: c.width, h: c.height, d: c.getContext('2d').getImageData(0, 0, c.width, c.height).data };
     pts = detect() || [[.15,.15],[.85,.15],[.85,.85],[.15,.85]].map(p => [p[0]*photo.w, p[1]*photo.h]);
-    $('hint').textContent = pts.auto ? '분홍 모서리를 찾았어요. 어긋났으면 동그라미를 옮겨 주세요.' : '동그라미 네 개를 분홍 모서리에 맞춰 주세요.';
+    $('hint').textContent = pts.auto ? '모서리를 찾았어요. 어긋났으면 동그라미를 옮겨 주세요.' : '동그라미 네 개를 표지 네모의 굵은 ㄱ자 모서리에 맞춰 주세요.';
     show('s2'); fitAdj();
   }catch(e){ $('hint').textContent = '사진을 열지 못했어요. 다른 사진으로 해 주세요.'; }
   busy(false);
@@ -126,25 +126,74 @@ async function load(file){
 $('cam').onchange = e => { load(e.target.files[0]); e.target.value = ''; };
 $('pick').onchange = e => { load(e.target.files[0]); e.target.value = ''; };
 
-// ── 분홍 모서리 자동 찾기
+// ── 굵은 ㄱ자 모서리 자동 찾기 (흑백 인쇄에서도: 색이 아니라 모양으로 찾음)
 function detect(){
-  const { w, h, d } = photo, st = Math.max(1, Math.round(Math.max(w, h) / 500));
-  let best = [null, null, null, null], sc = [Infinity, -Infinity, -Infinity, Infinity], n = 0;
-  for (let y = 0; y < h; y += st) for (let x = 0; x < w; x += st){
-    const i = (y*w + x)*4, r = d[i], g = d[i+1], b = d[i+2];
-    if (r > 120 && r - g > 50 && b - g > 8 && r - b > 20){
-      n++;
-      const s1 = x + y, s2 = x - y;
-      if (s1 < sc[0]){ sc[0] = s1; best[0] = [x, y]; }
-      if (s2 > sc[1]){ sc[1] = s2; best[1] = [x, y]; }
-      if (s1 > sc[2]){ sc[2] = s1; best[2] = [x, y]; }
-      if (s2 < sc[3]){ sc[3] = s2; best[3] = [x, y]; }
+  for (const size of [720, 1400, 2400]){ const r = detectAt(size); if (r) return r; }
+  return null;
+}
+function detectAt(size){
+  const { w, h, d } = photo, k = Math.min(1, size / Math.max(w, h));
+  const W = Math.round(w*k), H = Math.round(h*k), N = W*H, lum = new Uint8Array(N);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++){
+    const i = ((Math.min(h-1, (y/k)|0))*w + Math.min(w-1, (x/k)|0))*4;
+    lum[y*W + x] = (d[i]*3 + d[i+1]*6 + d[i+2]) / 10;
+  }
+  const hist = new Uint32Array(256); for (let i = 0; i < N; i++) hist[lum[i]]++;
+  let s = 0, p90 = 255; for (let v = 255; v >= 0; v--){ s += hist[v]; if (s > N*0.25){ p90 = v; break; } }
+  const thr = p90 * 0.5, dark = new Uint8Array(N);
+  for (let i = 0; i < N; i++) dark[i] = lum[i] < thr ? 1 : 0;
+  // 3x3 깎기: 가는 선·글씨는 사라지고 굵은 ㄱ자만 남음
+  const ero = new Uint8Array(N);
+  for (let y = 1; y < H-1; y++) for (let x = 1; x < W-1; x++){
+    const i = y*W + x;
+    ero[i] = dark[i] & dark[i-1] & dark[i+1] & dark[i-W] & dark[i+W] & dark[i-W-1] & dark[i-W+1] & dark[i+W-1] & dark[i+W+1];
+  }
+  const lab = new Int32Array(N), comps = [], st = [];
+  for (let i0 = 0; i0 < N; i0++){
+    if (!ero[i0] || lab[i0]) continue;
+    const c = { id: comps.length + 1, x0: 1e9, y0: 1e9, x1: -1, y1: -1, n: 0, e: [null,null,null,null], es: [1e9,-1e9,-1e9,1e9] };
+    lab[i0] = c.id; st.push(i0);
+    while (st.length){
+      const i = st.pop(), x = i % W, y = (i / W) | 0;
+      c.n++; if (x < c.x0) c.x0 = x; if (x > c.x1) c.x1 = x; if (y < c.y0) c.y0 = y; if (y > c.y1) c.y1 = y;
+      if (x+y < c.es[0]){ c.es[0] = x+y; c.e[0] = [x,y]; }
+      if (x-y > c.es[1]){ c.es[1] = x-y; c.e[1] = [x,y]; }
+      if (x+y > c.es[2]){ c.es[2] = x+y; c.e[2] = [x,y]; }
+      if (x-y < c.es[3]){ c.es[3] = x-y; c.e[3] = [x,y]; }
+      for (const j of [i-1, i+1, i-W, i+W]) if (j >= 0 && j < N && ero[j] && !lab[j] && Math.abs((j % W) - x) <= 1){ lab[j] = c.id; st.push(j); }
+    }
+    comps.push(c);
+  }
+  // ㄱ자 점수: 두 변은 차 있고, 안쪽 사분면은 비어 있어야 함
+  const fill = (c, xa, xb, ya, yb) => {
+    let n = 0, t = 0;
+    for (let y = Math.round(ya); y <= Math.round(yb); y++) for (let x = Math.round(xa); x <= Math.round(xb); x++){ t++; if (lab[y*W + x] === c.id) n++; }
+    return t ? n / t : 0;
+  };
+  const best = [null, null, null, null], bs = [0, 0, 0, 0];
+  for (const c of comps){
+    const cw = c.x1 - c.x0 + 1, ch = c.y1 - c.y0 + 1;
+    if (cw < 6 || ch < 6 || cw > W/3 || ch > H/3 || cw/ch > 2.2 || ch/cw > 2.2) continue;
+    const t = 0.35, X0 = c.x0, X1 = c.x1, Y0 = c.y0, Y1 = c.y1;
+    const top = fill(c, X0, X1, Y0, Y0 + ch*t), bot = fill(c, X0, X1, Y1 - ch*t, Y1);
+    const lef = fill(c, X0, X0 + cw*t, Y0, Y1), rig = fill(c, X1 - cw*t, X1, Y0, Y1);
+    const qTL = fill(c, X0, X0 + cw*.45, Y0, Y0 + ch*.45), qTR = fill(c, X1 - cw*.45, X1, Y0, Y0 + ch*.45);
+    const qBR = fill(c, X1 - cw*.45, X1, Y1 - ch*.45, Y1), qBL = fill(c, X0, X0 + cw*.45, Y1 - ch*.45, Y1);
+    const sc = [Math.min(top, lef) - 2*qBR, Math.min(top, rig) - 2*qBL, Math.min(bot, rig) - 2*qTL, Math.min(bot, lef) - 2*qTR];
+    for (let o = 0; o < 4; o++){
+      if (sc[o] < 0.35) continue;
+      const v = [-(c.e[0][0]+c.e[0][1]), c.e[1][0]-c.e[1][1], c.e[2][0]+c.e[2][1], -(c.e[3][0]-c.e[3][1])][o];
+      if (!best[o] || v > bs[o]){ best[o] = c; bs[o] = v; }
     }
   }
-  if (n < 30) return null;
-  const area = Math.abs(cross(best[0], best[1], best[2])) + Math.abs(cross(best[0], best[2], best[3]));
-  if (area < w*h*0.08) return null;
-  best.auto = true; return best;
+  if (best.some(b => !b)) return null;
+  const out = best.map((c, o) => [(c.e[o][0] + [-1,1,1,-1][o]) / k, (c.e[o][1] + [-1,-1,1,1][o]) / k]);
+  const area = Math.abs(cross(out[0], out[1], out[2])) + Math.abs(cross(out[0], out[2], out[3]));
+  if (area < w*h*0.012) return null;
+  const dist = (a, b) => Math.hypot(a[0]-b[0], a[1]-b[1]);
+  const ratio = (dist(out[0], out[1]) + dist(out[3], out[2])) / (dist(out[0], out[3]) + dist(out[1], out[2]));
+  if (ratio < 0.4 || ratio > 1.6) return null;
+  out.auto = true; return out;
 }
 const cross = (a, b, c) => ((b[0]-a[0])*(c[1]-a[1]) - (b[1]-a[1])*(c[0]-a[0])) / 2;
 
@@ -230,13 +279,19 @@ function inv3(m){
 
 // ── 사진에서 표지를 평평하게 펴기 + 종이를 하얗게
 function rectify(){
-  // 분홍 모서리·테두리 선이 안 보이게 가장자리 1.6mm 안쪽만 씀
-  const MX = 1.6/(SPINE+FRONT), MY = 1.6/HEIGHT;
+  // 모서리 표시·테두리 선이 안 보이게 가장자리 3.4mm 안쪽만 씀 (책등·앞표지 따로)
+  const IN = 3.4, TOT = SPINE + FRONT;
+  const colU = new Float64Array(TW);
+  for (let i = 0; i < TW; i++){
+    const mm = i < SW ? IN + (i + .5) / SW * (SPINE - IN) : SPINE + 0.4 + (i - SW + .5) / (TW - SW) * (FRONT - IN - 0.4);
+    colU[i] = mm / TOT;
+  }
+  const MY = IN / HEIGHT;
   const H = sq2quad(pts), { w, h, d } = photo, out = new ImageData(TW, TH), o = out.data;
   for (let j = 0; j < TH; j++){
     const v = MY + (j + .5) / TH * (1 - 2*MY);
     for (let i = 0; i < TW; i++){
-      const u = MX + (i + .5) / TW * (1 - 2*MX), z = H[6]*u + H[7]*v + 1;
+      const u = colU[i], z = H[6]*u + H[7]*v + 1;
       let x = (H[0]*u + H[1]*v + H[2]) / z - .5, y = (H[3]*u + H[4]*v + H[5]) / z - .5;
       x = Math.max(0, Math.min(w - 1.001, x)); y = Math.max(0, Math.min(h - 1.001, y));
       const xi = x|0, yi = y|0, fx = x - xi, fy = y - yi, p = (yi*w + xi)*4, q = (j*TW + i)*4;
